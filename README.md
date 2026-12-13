@@ -1,5 +1,7 @@
 # daily-bytes
 
+[![tests](https://github.com/shreyashnpc/daily-bytes/actions/workflows/ci.yml/badge.svg)](https://github.com/shreyashnpc/daily-bytes/actions/workflows/ci.yml)
+
 One small, self-contained build per day: a runnable demo, tests that prove it
 works, and a short note on the idea behind it. Python standard library only —
 no dependencies, no setup.
