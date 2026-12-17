@@ -16,3 +16,4 @@ python3 -m unittest discover -s tests -v     # run every test
 | 2026-12-13 | Merkle trees with inclusion proofs | [`demos/merkle_tree.py`](demos/merkle_tree.py) | [`notes/2026-12-13-merkle-tree.md`](notes/2026-12-13-merkle-tree.md) |
 | 2026-12-14 | Union-find, plus a percolation estimate | [`demos/union_find.py`](demos/union_find.py) · [`demos/percolation.py`](demos/percolation.py) | [`notes/2026-12-14-union-find.md`](notes/2026-12-14-union-find.md) |
 | 2026-12-16 | Token-bucket rate limiting | [`demos/rate_limiter.py`](demos/rate_limiter.py) | [`notes/2026-12-16-token-bucket.md`](notes/2026-12-16-token-bucket.md) |
+| 2026-12-17 | Consistent hashing, ring vs rendezvous | [`demos/consistent_hash.py`](demos/consistent_hash.py) · [`demos/rendezvous_hash.py`](demos/rendezvous_hash.py) | [`notes/2026-12-17-consistent-hash.md`](notes/2026-12-17-consistent-hash.md) |
