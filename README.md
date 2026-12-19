@@ -18,3 +18,4 @@ python3 -m unittest discover -s tests -v     # run every test
 | 2026-12-16 | Token-bucket rate limiting | [`demos/rate_limiter.py`](demos/rate_limiter.py) | [`notes/2026-12-16-token-bucket.md`](notes/2026-12-16-token-bucket.md) |
 | 2026-12-17 | Consistent hashing, ring vs rendezvous | [`demos/consistent_hash.py`](demos/consistent_hash.py) · [`demos/rendezvous_hash.py`](demos/rendezvous_hash.py) | [`notes/2026-12-17-consistent-hash.md`](notes/2026-12-17-consistent-hash.md) |
 | 2026-12-18 | Cuckoo filters: membership you can delete | [`demos/cuckoo_filter.py`](demos/cuckoo_filter.py) | [`notes/2026-12-18-cuckoo-filter.md`](notes/2026-12-18-cuckoo-filter.md) |
+| 2026-12-20 | Heavy hitters: Misra-Gries vs Space-Saving | [`demos/heavy_hitters.py`](demos/heavy_hitters.py) | [`notes/2026-12-20-heavy-hitters.md`](notes/2026-12-20-heavy-hitters.md) |
