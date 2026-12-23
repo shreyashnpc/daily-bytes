@@ -245,6 +245,11 @@ def main():
     print(f"\nthroughput: {n:,} items -> k={k} in {elapsed * 1000:.0f} ms "
           f"({elapsed / n * 1e9:.0f} ns/item), sample={sorted(sample)[:4]}...")
 
+    wn, wk, wsample, welapsed = weighted_throughput()
+    print(f"weighted:   {wn:,} items -> k={wk} in {welapsed * 1000:.0f} ms "
+          f"({welapsed / wn * 1e9:.0f} ns/item), "
+          f"slowdown {welapsed / elapsed:.2f}x vs uniform")
+
     assert len(sample) == k and len(set(sample)) == k
     biased = u["buggy"]
     assert abs(biased[0] - u["expected"]) > 5 * abs(u["correct"][0] - u["expected"])
