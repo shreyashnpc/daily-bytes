@@ -174,5 +174,49 @@ class WeightedTests(unittest.TestCase):
             exponential_key(0, random.Random(1))
 
 
+class OnePassTests(unittest.TestCase):
+    """The point of a reservoir is that n is unknown and memory is O(k)."""
+
+    def test_weighted_sampler_accepts_a_one_shot_generator(self):
+        pulled = []
+
+        def stream():
+            for i in range(1000):
+                pulled.append(i)
+                yield (i, 1 + i % 4)
+
+        sample = weighted_reservoir(stream(), 5, random.Random(3))
+        self.assertEqual(len(set(sample)), 5)
+        # Exactly one pull per item: no peek, no second pass, no len().
+        self.assertEqual(pulled, list(range(1000)))
+
+    def test_weighted_sampler_retains_about_k_keys_not_n(self):
+        import tracemalloc
+
+        def stream(n):
+            for i in range(n):
+                yield (i, 1 + i % 5)
+
+        tracemalloc.start()
+        sample = weighted_reservoir(stream(200_000), 8, random.Random(9))
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        self.assertEqual(len(sample), 8)
+        # A heap of 8 tuples plus loop bookkeeping, far under the ~16 MB the
+        # 200k keys would take if the sampler kept them.
+        self.assertLess(peak, 200_000)
+
+    def test_uniform_sampler_never_indexes_the_stream(self):
+        class NoLenIterable:
+            def __iter__(self):
+                for i in range(50):
+                    yield i
+
+            def __len__(self):
+                raise AssertionError("reservoir sampling must not need len()")
+
+        self.assertEqual(len(reservoir_sample(NoLenIterable(), 5)), 5)
+
+
 if __name__ == "__main__":
     unittest.main()
