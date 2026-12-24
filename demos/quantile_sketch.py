@@ -167,6 +167,11 @@ class TDigest:
         self.centroids = []      # sorted list of (mean, weight)
         self._buffer = []
         self.count = 0
+        # The extremes are kept outside the centroids: a merged centroid holds
+        # an average, so the true smallest and largest points are otherwise
+        # lost, and quantile(0)/quantile(1) would report a centroid mean.
+        self.minimum = math.inf
+        self.maximum = -math.inf
 
     # -- scale function -------------------------------------------------
     def _k(self, q):
@@ -178,6 +183,10 @@ class TDigest:
     def add(self, x):
         self._buffer.append(x)
         self.count += 1
+        if x < self.minimum:
+            self.minimum = x
+        if x > self.maximum:
+            self.maximum = x
         if len(self._buffer) >= self.buffer_limit:
             self.compress()
 
@@ -218,6 +227,8 @@ class TDigest:
         """Concatenate centroids, then re-compress. Order does not matter."""
         self._buffer.extend(other._buffer)
         self.count += other.count
+        self.minimum = min(self.minimum, other.minimum)
+        self.maximum = max(self.maximum, other.maximum)
         points = list(self.centroids) + list(other.centroids)
         points.sort(key=lambda c: c[0])
         self.centroids = self._compress_sorted(points)
@@ -227,22 +238,23 @@ class TDigest:
             self.compress()
         if not self.centroids:
             return float("nan")
-        if len(self.centroids) == 1:
-            return self.centroids[0][0]
+        if p <= 0.0:
+            return self.minimum
+        if p >= 1.0:
+            return self.maximum
 
         # Centroid i represents its weight centred at cumulative mass
-        # cum + w/2; interpolate linearly between those centres.
-        centres = []
+        # cum + w/2; interpolate linearly between those centres, anchored at
+        # both ends by the true extremes so the tails are not clipped to the
+        # first and last centroid means.
+        centres = [(0.0, self.minimum)]
         cum = 0.0
         for mean, w in self.centroids:
             centres.append((cum + w / 2.0, mean))
             cum += w
+        centres.append((float(self.count), self.maximum))
 
         target = p * self.count
-        if target <= centres[0][0]:
-            return centres[0][1]
-        if target >= centres[-1][0]:
-            return centres[-1][1]
         for i in range(len(centres) - 1):
             x0, m0 = centres[i]
             x1, m1 = centres[i + 1]
@@ -250,7 +262,7 @@ class TDigest:
                 if x1 == x0:
                     return m0
                 return m0 + (target - x0) / (x1 - x0) * (m1 - m0)
-        return centres[-1][1]
+        return self.maximum
 
 
 def exact_quantile(values, p):
