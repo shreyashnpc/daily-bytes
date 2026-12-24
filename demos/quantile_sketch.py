@@ -38,8 +38,10 @@ The pipeline in `demo()` reports each sketch next to the exact percentile of
 the full stream, so the error is measured, not asserted in prose.
 """
 
+import gc
 import math
 import random
+import sys
 
 
 class P2Quantile:
@@ -265,6 +267,30 @@ class TDigest:
         return self.maximum
 
 
+def footprint(obj):
+    """Approximate bytes held by obj and everything it refers to.
+
+    sys.getsizeof alone answers for one object's header: a list of 200k floats
+    reports 1.6 MB and hides 4.8 MB of floats behind pointers. Walk the
+    reference graph with gc and stop at leaves, counting each object once so a
+    shared value is not billed twice. Types and modules are treated as leaves —
+    they are process-wide, not per-structure.
+    """
+    seen = set()
+    stack = [obj]
+    total = 0
+    while stack:
+        item = stack.pop()
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        total += sys.getsizeof(item)
+        if isinstance(item, (str, bytes, int, float, complex, bool, type)):
+            continue
+        stack.extend(gc.get_referents(item))
+    return total
+
+
 def exact_quantile(values, p):
     """Nearest-rank percentile of the full sample, copied and sorted."""
     ordered = sorted(values)
@@ -396,6 +422,22 @@ def demo():
                 len(digest.centroids) // 2 - 1:len(digest.centroids) // 2 + 2]]
             print(f"  centroid weights, top six: {[round(w) for w in tail]}")
             print(f"  centroid weights, middle: {[round(w) for w in middle]}")
+
+    # "Without storing the stream" should be a number, not an adjective.
+    big = stream("lognormal", 200000, seed=5)
+    tracker = P2Quantile(0.9)
+    digest = TDigest(delta=100.0)
+    for x in big:
+        tracker.add(x)
+        digest.add(x)
+    digest.compress()
+
+    print(f"\nmemory, 200,000 points (CPython, bytes):")
+    print(f"  the stream as a list:   {footprint(big):>9,}")
+    print(f"  P² tracker (5 floats):  {footprint(tracker):>9,}")
+    print(f"  t-digest ({len(digest.centroids):>3} centroids): {footprint(digest):>9,}")
+    print(f"  ratio: stream / P² = {footprint(big) / footprint(tracker):,.0f}x, "
+          f"stream / digest = {footprint(big) / footprint(digest):,.0f}x")
 
 
 if __name__ == "__main__":

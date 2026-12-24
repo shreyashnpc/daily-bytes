@@ -18,6 +18,7 @@ from quantile_sketch import (  # noqa: E402
     P2Quantile,
     TDigest,
     exact_quantile,
+    footprint,
     stream,
 )
 
@@ -250,6 +251,34 @@ class TDigestAccuracyTests(unittest.TestCase):
             self.assertLess(
                 relative_error(digest.quantile(p), other.quantile(p)), 0.01, f"p={p}"
             )
+
+
+class MemoryTests(unittest.TestCase):
+    """The whole premise is that the sketch does not grow with the stream."""
+
+    def test_footprint_follows_list_elements(self):
+        # A header-only measurement would report the same for both lines.
+        self.assertGreater(footprint([1.5] * 100), 4 * footprint([1.5]))
+
+    def test_p2_footprint_is_identical_at_ten_and_a_hundred_thousand_points(self):
+        data = stream("lognormal", 100000, seed=5)
+        tracker = P2Quantile(0.9)
+        for x in data[:10]:
+            tracker.add(x)
+        early = footprint(tracker)
+        for x in data[10:]:
+            tracker.add(x)
+        self.assertEqual(footprint(tracker), early)
+        self.assertEqual(tracker.count, 100000)
+
+    def test_digest_footprint_is_a_fraction_of_the_stream_it_summarized(self):
+        data = stream("lognormal", 100000, seed=5)
+        digest = TDigest(delta=100.0)
+        for x in data:
+            digest.add(x)
+        digest.compress()
+        self.assertLess(footprint(digest), 64 * 1024)
+        self.assertLess(footprint(digest) * 100, footprint(data))
 
 
 class CrossSketchTests(unittest.TestCase):

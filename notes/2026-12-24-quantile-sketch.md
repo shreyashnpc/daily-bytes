@@ -130,6 +130,23 @@ a fixed-bucket histogram spends all its resolution on the wrong band — P² kee
 positions exactly `[1, 5000, 10000, 15000, 20000]` and returns 24.34 for a true
 median of 24.0 (1.42%). Five floats, 20,000 points, one and a half percent off.
 
+## What it costs
+
+"Without storing the stream" should be a number. Measured with a reference walk
+(`sys.getsizeof` on every object reachable from the sketch, which is the only
+way to see the floats hiding behind list pointers):
+
+| structure | bytes | note |
+| --- | --- | --- |
+| 200,000 points in a list | 6,424,056 | 24 bytes per float plus 8 per slot |
+| P² tracker | 2,316 | identical at 10 points and at 100,000 |
+| t-digest, 67 centroids | 9,504 | 9,144 at 20k points, 9,928 at 100k |
+
+Most of P²'s 2.3 KB is CPython object furniture — the instance, its `__dict__`,
+five attribute-name strings, three lists — not the five numbers doing the work.
+The digest's size moves with the number of centroids, which moves with `delta`,
+not with the stream: 64 centroids at 20k points and 72 at 100k.
+
 ## Which one
 
 - One quantile, cheap, no merging: P². Five floats, tuned error, and the
@@ -143,4 +160,4 @@ them, which is why every table here carries the truth column. A quantile sketch
 that is never compared against the full sample is a random number generator
 with good manners.
 
-Full suite: 189 tests, 25 of them for this demo.
+Full suite: 192 tests, 28 of them for this demo.
