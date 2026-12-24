@@ -21,3 +21,4 @@ python3 -m unittest discover -s tests -v     # run every test
 | 2026-12-20 | Heavy hitters: Misra-Gries vs Space-Saving | [`demos/heavy_hitters.py`](demos/heavy_hitters.py) | [`notes/2026-12-20-heavy-hitters.md`](notes/2026-12-20-heavy-hitters.md) |
 | 2026-12-21 | HyperLogLog: distinct counts in 12 KB | [`demos/hyperloglog.py`](demos/hyperloglog.py) | [`notes/2026-12-21-hyperloglog.md`](notes/2026-12-21-hyperloglog.md) |
 | 2026-12-23 | Reservoir sampling, uniform then weighted (A-Res) | [`demos/reservoir.py`](demos/reservoir.py) · [`demos/weighted_repeat.py`](demos/weighted_repeat.py) | [`notes/2026-12-23-weighted-reservoir.md`](notes/2026-12-23-weighted-reservoir.md) |
+| 2026-12-24 | Streaming quantiles: P² vs t-digest | [`demos/quantile_sketch.py`](demos/quantile_sketch.py) | [`notes/2026-12-24-quantile-sketch.md`](notes/2026-12-24-quantile-sketch.md) |
