@@ -1,30 +1,44 @@
-"""Streaming quantiles without storing the stream: the P² algorithm.
+"""Streaming quantiles without storing the stream: P² and a t-digest.
 
 A percentile is the one summary you cannot keep in a counter. Mean and variance
 are one pass over two floats, a max is one float, but "the 99th percentile of
 this latency stream" needs either the whole stream or a summary that keeps the
 *density* of the data, not just its moments.
 
+Two sketches, both O(1) memory:
+
 P² (Jain & Chlamtac 1985) tracks exactly five markers. The first five points
 are sorted and become the marker heights; every later point falls into one of
-the four cells between them and bumps the marker positions above it. Marker i
-then gets pulled toward its desired position
+the four cells and bumps the marker positions above it. Marker *i* then gets
+pulled toward its desired position
 
     n_i' = 1 + (N - 1) * level_i,   levels = (0, p/2, p, (1 + p)/2, 1)
 
 by a parabolic prediction, clamped to stay between its two neighbours. Five
 floats track one quantile, for any stream length.
 
-The desired position is the subtle part: the marker *levels* are fixed but their
-ranks scale with the stream. A fixed `1 + 2p(i - 1)` instead asks every marker to
-stay near rank five, and the sketch collapses onto the low end of the data after
-a few hundred points — silently, because the markers stay sorted and the
-estimate stays finite.
+The desired position is the subtle part: the marker *levels* are fixed but
+their ranks scale with the stream. A fixed `1 + 2p(i - 1)` instead asks every
+marker to stay near rank five, and the sketch collapses onto the low end of the
+data after a few hundred points — silently, because the markers stay sorted and
+the estimate stays finite.
 
-The pipeline in `demo()` reports the sketch next to the exact percentile of the
-full stream, so the error is measured, not asserted in prose.
+t-digest (Dunning 2013) is the mergeable cousin. It keeps centroids
+(mean, weight), sorted by mean, and compresses them with a scale function
+
+    k(q) = delta / (2*pi) * asin(2q - 1)
+
+that is nearly flat in the middle of the distribution and steep at the tails.
+Steep means "few merges allowed here": centroid weights shrink toward both
+extremes while the bulk collapses into wide centroids, which is what the weight
+table at the bottom of `demo()` measures. Because a centroid is just a weighted
+point, two digests merge by concatenating their centroids and re-compressing.
+
+The pipeline in `demo()` reports each sketch next to the exact percentile of
+the full stream, so the error is measured, not asserted in prose.
 """
 
+import math
 import random
 
 
@@ -77,7 +91,9 @@ class P2Quantile:
 
         # 3. Pull interior markers toward their desired positions. Marker i
         #    tracks quantile level `levels[i]`, so its desired *rank* scales
-        #    with the stream, not with the marker index.
+        #    with the stream, not with the marker index: with a fixed
+        #    1 + 2p(i - 1) every marker would want to stay near rank 5 and
+        #    the sketch would collapse onto the low end after ~100 points.
         levels = (0.0, p / 2.0, p, (1.0 + p) / 2.0, 1.0)
         span = self.count - 1.0
         for i in (1, 2, 3):
@@ -140,6 +156,103 @@ class P2Quantile:
         return q[4]
 
 
+class TDigest:
+    """Mergeable centroid sketch; tail-aware compression via a scale function."""
+
+    def __init__(self, delta=100.0, buffer_limit=None):
+        if delta <= 1.0:
+            raise ValueError("delta must exceed 1")
+        self.delta = float(delta)
+        self.buffer_limit = buffer_limit or max(8, int(delta))
+        self.centroids = []      # sorted list of (mean, weight)
+        self._buffer = []
+        self.count = 0
+
+    # -- scale function -------------------------------------------------
+    def _k(self, q):
+        return self.delta / (2.0 * math.pi) * math.asin(2.0 * q - 1.0)
+
+    def _k_inv(self, k):
+        return (math.sin(k * 2.0 * math.pi / self.delta) + 1.0) / 2.0
+
+    def add(self, x):
+        self._buffer.append(x)
+        self.count += 1
+        if len(self._buffer) >= self.buffer_limit:
+            self.compress()
+
+    def compress(self):
+        if not self._buffer:
+            return
+        points = list(self.centroids)
+        points.extend((x, 1.0) for x in self._buffer)
+        points.sort(key=lambda c: c[0])
+        self._buffer = []
+        self.centroids = self._compress_sorted(points)
+
+    def _compress_sorted(self, points):
+        total = sum(w for _, w in points)
+        if len(points) <= 1 or total <= 0.0:
+            return [tuple(p) for p in points]
+
+        out = []
+        q0 = 0.0
+        limit = self._k_inv(self._k(0.0) + 1.0)
+        cur_mean, cur_w = points[0]
+
+        for mean, w in points[1:]:
+            merged_w = cur_w + w
+            if q0 + merged_w / total <= limit:
+                cur_mean = (cur_mean * cur_w + mean * w) / merged_w
+                cur_w = merged_w
+            else:
+                out.append((cur_mean, cur_w))
+                q0 += cur_w / total
+                cur_mean, cur_w = mean, w
+                limit = self._k_inv(self._k(q0) + 1.0)
+
+        out.append((cur_mean, cur_w))
+        return out
+
+    def merge(self, other):
+        """Concatenate centroids, then re-compress. Order does not matter."""
+        self._buffer.extend(other._buffer)
+        self.count += other.count
+        points = list(self.centroids) + list(other.centroids)
+        points.sort(key=lambda c: c[0])
+        self.centroids = self._compress_sorted(points)
+
+    def quantile(self, p):
+        if self._buffer:
+            self.compress()
+        if not self.centroids:
+            return float("nan")
+        if len(self.centroids) == 1:
+            return self.centroids[0][0]
+
+        # Centroid i represents its weight centred at cumulative mass
+        # cum + w/2; interpolate linearly between those centres.
+        centres = []
+        cum = 0.0
+        for mean, w in self.centroids:
+            centres.append((cum + w / 2.0, mean))
+            cum += w
+
+        target = p * self.count
+        if target <= centres[0][0]:
+            return centres[0][1]
+        if target >= centres[-1][0]:
+            return centres[-1][1]
+        for i in range(len(centres) - 1):
+            x0, m0 = centres[i]
+            x1, m1 = centres[i + 1]
+            if x0 <= target <= x1:
+                if x1 == x0:
+                    return m0
+                return m0 + (target - x0) / (x1 - x0) * (m1 - m0)
+        return centres[-1][1]
+
+
 def exact_quantile(values, p):
     """Nearest-rank percentile of the full sample, copied and sorted."""
     ordered = sorted(values)
@@ -150,7 +263,7 @@ def exact_quantile(values, p):
 
 
 def stream(kind, n, seed):
-    """Deterministic streams: uniform, heavy tail, sorted, and a ramp."""
+    """Deterministic streams: uniform, heavy tail, and an adversarial ramp."""
     rng = random.Random(seed)
     if kind == "uniform":
         return [rng.random() for _ in range(n)]
@@ -168,44 +281,109 @@ def stream(kind, n, seed):
 PROBES = (0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99)
 
 
-def measure(kind, n, seed=7):
+def measure(kind, n, seed=7, delta=100.0):
     data = stream(kind, n, seed)
 
-    trackers = {p: P2Quantile(p) for p in PROBES}
+    p2 = {p: P2Quantile(p) for p in PROBES}
     for x in data:
-        for tracker in trackers.values():
+        for tracker in p2.values():
             tracker.add(x)
+
+    digest = TDigest(delta=delta)
+    for x in data:
+        digest.add(x)
+    digest.compress()
 
     rows = []
     for p in PROBES:
-        rows.append((p, exact_quantile(data, p), trackers[p].quantile()))
-    return rows, data
+        truth = exact_quantile(data, p)
+        est_p2 = p2[p].quantile()
+        est_td = digest.quantile(p)
+        rows.append((p, truth, est_p2, est_td))
+    return rows, len(data), len(digest.centroids)
 
 
 def demo():
     for kind, n in (("uniform", 20000), ("lognormal", 20000), ("sorted", 20000)):
-        rows, data = measure(kind, n)
-        print(f"\n{kind}: {len(data)} points, {len(PROBES)} sketches, "
-              f"5 markers each")
-        print(f"{'p':>5} {'exact':>10} {'P2':>10} {'rel err':>9}")
-        worst = 0.0
-        for p, truth, estimate in rows:
-            err = abs(estimate - truth) / (abs(truth) or 1.0)
-            worst = max(worst, err)
-            print(f"{p:>5.2f} {truth:>10.4f} {estimate:>10.4f} {err:>8.2%}")
-        print(f"  worst relative error: {worst:.2%}")
+        rows, n_seen, n_centroids = measure(kind, n)
+        print(f"\n{kind}: {n_seen} points, {len(PROBES)} P² sketches (5 markers each), "
+              f"t-digest with {n_centroids} centroids")
+        print(f"{'p':>5} {'exact':>10} {'P2':>10} {'P2 rel':>9} "
+              f"{'tdigest':>10} {'td rel':>9}")
+        worst_p2 = worst_td = 0.0
+        for p, truth, est_p2, est_td in rows:
+            scale = abs(truth) or 1.0
+            err_p2 = abs(est_p2 - truth) / scale
+            err_td = abs(est_td - truth) / scale
+            worst_p2 = max(worst_p2, err_p2)
+            worst_td = max(worst_td, err_td)
+            print(f"{p:>5.2f} {truth:>10.4f} {est_p2:>10.4f} {err_p2:>8.2%} "
+                  f"{est_td:>10.4f} {err_td:>8.2%}")
+        print(f"  worst relative error: P² {worst_p2:.2%}, t-digest {worst_td:.2%}")
 
-    ramp = stream("ramp", 20000, seed=0)
-    tracker = P2Quantile(0.5)
+    # Merge two digests built from separate halves of the same stream and
+    # compare against one digest over the whole thing.
+    data = stream("lognormal", 20000, seed=11)
+    whole = TDigest(delta=100.0)
+    for x in data:
+        whole.add(x)
+    whole.compress()
+
+    left, right = TDigest(delta=100.0), TDigest(delta=100.0)
+    for x in data[:10000]:
+        left.add(x)
+    for x in data[10000:]:
+        right.add(x)
+    left.compress()
+    right.compress()
+    left.merge(right)
+
+    print("\nmerge check (lognormal, two halves of 10k each):")
+    for p in PROBES:
+        truth = exact_quantile(data, p)
+        one = whole.quantile(p)
+        two = left.quantile(p)
+        print(f"  p={p:<5.2f} exact {truth:>9.4f}  one-shot {one:>9.4f}  "
+              f"merged {two:>9.4f}  drift {abs(two - one) / (abs(one) or 1.0):.2%}")
+
+    ramp_n = 20000
+    ramp = stream("ramp", ramp_n, seed=0)
+    p2 = P2Quantile(0.5)
     for x in ramp:
-        tracker.add(x)
+        p2.add(x)
     truth = exact_quantile(ramp, 0.5)
-    print(f"\nadversarial ramp, median: exact {truth:.4f}, "
-          f"P² {tracker.quantile():.4f} "
-          f"({abs(tracker.quantile() - truth) / (truth or 1.0):.2%} off)")
-    print(f"marker positions: {[int(v) for v in tracker.n]}")
-    print(f"markers held: {tracker.markers} (constant), "
-          f"points seen: {tracker.count}")
+    print(f"\nadversarial ramp, median: exact {truth:.4f}, P² {p2.quantile():.4f} "
+          f"({abs(p2.quantile() - truth) / (truth or 1.0):.2%} off)")
+    print(f"marker positions: {[int(v) for v in p2.n]}")
+    print(f"markers held: {p2.markers} (constant), points seen: {p2.count}")
+
+    # What does memory buy? Sweep delta on the heavy tail and report both the
+    # centroid count and the worst error over the probe set.
+    data = stream("lognormal", 20000, seed=7)
+    print("\nt-digest memory vs accuracy (lognormal, worst of "
+          f"{len(PROBES)} probes):")
+    print(f"{'delta':>6} {'centroids':>10} {'worst err':>10} {'err @ p99':>10}")
+    for delta in (50.0, 100.0, 200.0, 400.0):
+        digest = TDigest(delta=delta)
+        for x in data:
+            digest.add(x)
+        digest.compress()
+        worst = 0.0
+        err99 = 0.0
+        for p in PROBES:
+            truth = exact_quantile(data, p)
+            err = abs(digest.quantile(p) - truth) / (abs(truth) or 1.0)
+            worst = max(worst, err)
+            if p == 0.99:
+                err99 = err
+        print(f"{delta:>6.0f} {len(digest.centroids):>10} "
+              f"{worst:>9.2%} {err99:>9.2%}")
+        if delta == 400.0:
+            tail = [w for _, w in digest.centroids[-6:]]
+            middle = [w for _, w in digest.centroids[
+                len(digest.centroids) // 2 - 1:len(digest.centroids) // 2 + 2]]
+            print(f"  centroid weights, top six: {[round(w) for w in tail]}")
+            print(f"  centroid weights, middle: {[round(w) for w in middle]}")
 
 
 if __name__ == "__main__":
