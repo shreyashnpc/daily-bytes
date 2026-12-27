@@ -22,3 +22,4 @@ python3 -m unittest discover -s tests -v     # run every test
 | 2026-12-21 | HyperLogLog: distinct counts in 12 KB | [`demos/hyperloglog.py`](demos/hyperloglog.py) | [`notes/2026-12-21-hyperloglog.md`](notes/2026-12-21-hyperloglog.md) |
 | 2026-12-23 | Reservoir sampling, uniform then weighted (A-Res) | [`demos/reservoir.py`](demos/reservoir.py) · [`demos/weighted_repeat.py`](demos/weighted_repeat.py) | [`notes/2026-12-23-weighted-reservoir.md`](notes/2026-12-23-weighted-reservoir.md) |
 | 2026-12-24 | Streaming quantiles: P² vs t-digest | [`demos/quantile_sketch.py`](demos/quantile_sketch.py) | [`notes/2026-12-24-quantile-sketch.md`](notes/2026-12-24-quantile-sketch.md) |
+| 2026-12-27 | Skip list: expected log search with no rebalancing | [`demos/skip_list.py`](demos/skip_list.py) | [`notes/2026-12-27-skip-list.md`](notes/2026-12-27-skip-list.md) |
