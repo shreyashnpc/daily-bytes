@@ -23,3 +23,4 @@ python3 -m unittest discover -s tests -v     # run every test
 | 2026-12-23 | Reservoir sampling, uniform then weighted (A-Res) | [`demos/reservoir.py`](demos/reservoir.py) · [`demos/weighted_repeat.py`](demos/weighted_repeat.py) | [`notes/2026-12-23-weighted-reservoir.md`](notes/2026-12-23-weighted-reservoir.md) |
 | 2026-12-24 | Streaming quantiles: P² vs t-digest | [`demos/quantile_sketch.py`](demos/quantile_sketch.py) | [`notes/2026-12-24-quantile-sketch.md`](notes/2026-12-24-quantile-sketch.md) |
 | 2026-12-27 | Skip list: expected log search with no rebalancing | [`demos/skip_list.py`](demos/skip_list.py) | [`notes/2026-12-27-skip-list.md`](notes/2026-12-27-skip-list.md) |
+| 2026-12-28 | Interval tree: overlap queries pruned by subtree reach | [`demos/interval_tree.py`](demos/interval_tree.py) | [`notes/2026-12-28-interval-tree.md`](notes/2026-12-28-interval-tree.md) |
