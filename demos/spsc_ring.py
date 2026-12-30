@@ -18,6 +18,10 @@ and release of a lock object, which the probe below measures both ways.
 Run:  python3 demos/spsc_ring.py
 """
 
+import queue
+import threading
+import time
+
 MISSING = object()
 
 
@@ -80,6 +84,84 @@ class SpscRing:
         return out
 
 
+def drain_with_ring(total, capacity, spin_yield):
+    """Push 0..total-1 through an SpscRing and checksum what comes out."""
+    ring = SpscRing(capacity)
+    received = []
+
+    def producer():
+        for i in range(total):
+            while not ring.push(i):
+                if spin_yield:
+                    time.sleep(0)
+
+    def consumer():
+        while len(received) < total:
+            batch = ring.pop_batch(64)
+            if batch:
+                received.extend(batch)
+            elif spin_yield:
+                time.sleep(0)
+
+    start = time.perf_counter()
+    p = threading.Thread(target=producer)
+    c = threading.Thread(target=consumer)
+    p.start()
+    c.start()
+    p.join()
+    c.join()
+    return time.perf_counter() - start, received
+
+
+def drain_with_queue(total, capacity):
+    """Same workload through queue.Queue, which takes a lock per item."""
+    q = queue.Queue(maxsize=capacity)
+    received = []
+
+    def producer():
+        for i in range(total):
+            q.put(i)
+
+    def consumer():
+        while len(received) < total:
+            received.append(q.get())
+
+    start = time.perf_counter()
+    p = threading.Thread(target=producer)
+    c = threading.Thread(target=consumer)
+    p.start()
+    c.start()
+    p.join()
+    c.join()
+    return time.perf_counter() - start, received
+
+
+def single_threaded_pair_ns(total, capacity):
+    """Cost of one push+pop on one thread, so no GIL handoff is involved.
+
+    A fair pairing: both queues stay near empty, so `put_nowait` never has to
+    park a producer and `push` never returns False.
+    """
+    ring = SpscRing(capacity)
+    start = time.perf_counter()
+    for i in range(total):
+        ring.push(i)
+        ring.pop()
+    ring_ns = (time.perf_counter() - start) / total * 1e9
+
+    q = queue.Queue(maxsize=capacity)
+    start = time.perf_counter()
+    for i in range(total):
+        q.put_nowait(i)
+        q.get_nowait()
+    queue_ns = (time.perf_counter() - start) / total * 1e9
+    return ring_ns, queue_ns
+
+
+def expected_checksum(total):
+    return total * (total - 1) // 2
+
+
 def show_wrap():
     ring = SpscRing(4)
     print("capacity", ring.capacity, "mask", ring._mask)
@@ -98,11 +180,33 @@ def show_wrap():
 
 def main():
     show_wrap()
-    ring = SpscRing(8)
-    print("\npush_batch accepted", ring.push_batch(range(12)),
-          "of 12, len", len(ring))
-    print("pop_batch(3)", ring.pop_batch(3), "len", len(ring))
-    print("pop_batch(99)", ring.pop_batch(99), "len", len(ring))
+    total = 100_000
+    capacity = 1024
+    want = expected_checksum(total)
+    print(f"\ntransferring {total:,} ints through a {capacity}-slot queue")
+    print(f"{'transport':<28}{'seconds':>10}{'msgs/sec':>12}{'checksum ok':>13}")
+
+    rows = [
+        ("spsc ring, spin", lambda: drain_with_ring(total, capacity, False)),
+        ("spsc ring, yield", lambda: drain_with_ring(total, capacity, True)),
+        ("queue.Queue", lambda: drain_with_queue(total, capacity)),
+    ]
+    times = {}
+    for label, fn in rows:
+        elapsed, received = fn()
+        times[label] = elapsed
+        ok = sum(received) == want and len(received) == total
+        print(f"{label:<28}{elapsed:>10.3f}{total / elapsed:>12,.0f}"
+              f"{str(ok):>13}")
+
+    base = times["queue.Queue"]
+    for label in ("spsc ring, spin", "spsc ring, yield"):
+        print(f"{label:<28} {times[label] / base:.2f}x the queue's time")
+
+    ring_ns, queue_ns = single_threaded_pair_ns(200_000, capacity)
+    print(f"\none thread, no handoff: push+pop {ring_ns:.0f} ns, "
+          f"put_nowait+get_nowait {queue_ns:.0f} ns")
+    print(f"lock-free ring is {queue_ns / ring_ns:.2f}x cheaper per pair")
 
 
 if __name__ == "__main__":
