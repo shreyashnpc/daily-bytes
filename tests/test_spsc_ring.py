@@ -1,3 +1,5 @@
+import collections
+import random
 import unittest
 
 from demos.spsc_ring import MISSING, SpscRing
@@ -65,6 +67,26 @@ class BoundaryTest(unittest.TestCase):
         ring.push(0)
         self.assertEqual(ring.push_batch(range(10)), 3)
         self.assertEqual(len(ring), 4)
+
+
+class ModelTest(unittest.TestCase):
+    def test_random_ops_match_a_deque(self):
+        """5000 random push/pop pairs against collections.deque as the oracle."""
+        ring = SpscRing(8)
+        model = collections.deque()
+        rng = random.Random(20261230)
+        for step in range(5000):
+            full = len(model) == 8
+            if not model or (not full and rng.random() < 0.6):
+                item = rng.randrange(10 ** 6)
+                self.assertTrue(ring.push(item))
+                model.append(item)
+            else:
+                self.assertEqual(ring.pop(), model.popleft())
+            self.assertEqual(len(ring), len(model), f"step {step}")
+        while model:
+            self.assertEqual(ring.pop(), model.popleft())
+        self.assertIs(ring.pop(), MISSING)
 
 
 if __name__ == "__main__":
