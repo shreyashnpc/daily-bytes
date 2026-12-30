@@ -60,6 +60,26 @@ class SpscRing:
         self._head = head + 1
         return item
 
+    def push_batch(self, items):
+        """Write as many items as fit; return how many were accepted."""
+        accepted = 0
+        for item in items:
+            if not self.push(item):
+                break
+            accepted += 1
+        return accepted
+
+    def pop_batch(self, limit):
+        """Drain at most `limit` items into a list."""
+        out = []
+        for _ in range(limit):
+            item = self.pop()
+            if item is MISSING:
+                break
+            out.append(item)
+        return out
+
+
 def show_wrap():
     ring = SpscRing(4)
     print("capacity", ring.capacity, "mask", ring._mask)
@@ -79,10 +99,10 @@ def show_wrap():
 def main():
     show_wrap()
     ring = SpscRing(8)
-    for i in range(8):
-        assert ring.push(i)
-    print("\ndrained in order:", [ring.pop() for _ in range(8)],
-          "len", len(ring))
+    print("\npush_batch accepted", ring.push_batch(range(12)),
+          "of 12, len", len(ring))
+    print("pop_batch(3)", ring.pop_batch(3), "len", len(ring))
+    print("pop_batch(99)", ring.pop_batch(99), "len", len(ring))
 
 
 if __name__ == "__main__":
